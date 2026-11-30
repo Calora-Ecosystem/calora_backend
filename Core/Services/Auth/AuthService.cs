@@ -156,24 +156,22 @@ public class AuthService(
 
     public async Task<object> RegisterViaPhoneAsync(RegisterViaPhoneDto dto)
     {
-        var validPhone = FormatHelper.MakeValidPhone(dto.Phone);
-
-        var userExists = await dbContext.Users.AnyAsync(x => x.Phone == validPhone);
-        if (userExists)
+        if (await FindUserByPhone(dto.Phone) is not null)
             throw new UserAlreadyExistsException();
 
         var user = new Entities.Auth.User()
         {
             Name = "Anonymous",
-            Phone = dto.Phone,
+            Phone = FormatHelper.MakeValidPhone(dto.Phone),
             Roles = [nameof(EnumRole.User)]
         };
 
-        user = dbContext.Users.Add(user).Entity;
+        dbContext.Users.Add(user);
 
         await dbContext.SaveChangesAsync();
 
-        return await this.SendVerificationCode(EnumChannel.Phone, user);
+        // SMS so'rovda kelgan to'liq raqamga yuboriladi, bazada esa qisqa format saqlanadi.
+        return await this.SendVerificationCode(EnumChannel.Phone, dto.Phone);
     }
 
     public async Task<object> SignInViaEmailAsync(SignInViaEmailDto dto)
@@ -204,8 +202,7 @@ public class AuthService(
     {
         var validPhone = FormatHelper.MakeValidPhone(dto.Phone);
         VerifyOtp(dto.VerificationCode.ToString(), dto.Code);
-        var user = await dbContext.Users
-            .FirstOrDefaultAsync(x => x.Phone == validPhone) ?? new Entities.Auth.User()
+        var user = await FindUserByPhone(dto.Phone) ?? new Entities.Auth.User()
         {
             Name = "Anonymous",
             Phone = validPhone,
@@ -214,6 +211,9 @@ public class AuthService(
 
         var hasNewUser = user.Id == 0;
 
+        // Eski xato formatda saqlangan raqam birinchi kirishda to'g'rilanadi.
+        user.Phone = validPhone;
+
         user = dbContext.Users.Update(user).Entity;
         await dbContext.SaveChangesAsync();
         
@@ -221,6 +221,26 @@ public class AuthService(
             BackgroundJob.Enqueue<LeadService>(service => service.HandleEventAsync(new Core.Services.Crm.Contracts.HandleLeadEventDto(user.Id, EnumLeadEvent.Registered)));
 
         return await GenerateTokens(user, dto.DeviceInfo, hasNewUser);
+    }
+
+    /// <summary>
+    /// Userni telefon bo'yicha topadi; topilmasa eski xato formatda saqlanganini qidiradi
+    /// (<see cref="FormatHelper.MakeLegacyPhone"/>) — aks holda u yangi bo'sh akkauntga tushadi.
+    /// </summary>
+    private async Task<Entities.Auth.User?> FindUserByPhone(string phone)
+    {
+        var validPhone = FormatHelper.MakeValidPhone(phone);
+
+        var user = await dbContext.Users.FirstOrDefaultAsync(x => x.Phone == validPhone);
+        if (user is not null) return user;
+
+        var legacyPhone = FormatHelper.MakeLegacyPhone(phone);
+        if (legacyPhone is null) return null;
+
+        return await dbContext.Users
+            .Where(x => x.Phone == legacyPhone)
+            .OrderBy(x => x.Id)
+            .FirstOrDefaultAsync();
     }
 
     public void VerifyOtp(string verificationCode, string code)
