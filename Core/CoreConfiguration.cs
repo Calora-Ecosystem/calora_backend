@@ -104,9 +104,10 @@ public static class CoreConfiguration
         RecurringJob.AddOrUpdate<Core.Services.Crm.LeadService>("crm_escalate_leads",
             service => service.EscalateLeadsAsync(), "*/15 * * * *");
 
-        // Muddati o'tgan coin/referral premiumlarini o'chiradi (to'langan obunalarga tegmaydi).
+        // Muddati o'tgan obunalarni o'chiradi (pullik IAP'dan tashqari — uni RevenueCat boshqaradi).
+        // Job ID eski nomida qoldirilgan: o'zgartirilsa Hangfire'da eski job yetim bo'lib qoladi.
         RecurringJob.AddOrUpdate<Core.Services.Billing.SubscriptionService>("expire_granted_subscriptions",
-            service => service.DeactivateExpiredGrants(), "*/15 * * * *");
+            service => service.DeactivateExpired(), "*/15 * * * *");
 
         return app;
     }

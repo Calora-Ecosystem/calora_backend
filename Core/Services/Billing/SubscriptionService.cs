@@ -164,16 +164,23 @@ public class SubscriptionService(AppDbContext dbContext, AuthService authService
     }
 
     /// <summary>
-    /// Recurring job: muddati o'tgan Coins/Referral obunalarini o'chiradi. To'langan (Payment)
-    /// obunalar bu yerda o'chirilmaydi — ularni to'lov provayderi boshqaradi.
+    /// Recurring job: muddati o'tgan obunalarni o'chiradi (Payme/Click, Admin, Coins, Referral).
+    /// Yagona istisno — store'da pul to'langan IAP obunasi: uni RevenueCat EXPIRATION hodisasi
+    /// o'chiradi (RENEWAL kechiksa pullik user premiumni yo'qotmasligi uchun). Summasi 0 bo'lgan
+    /// IAP order (100% kupon) store'ga bormaydi, shuning uchun u ham shu yerda o'chiriladi.
     /// </summary>
-    public async Task DeactivateExpiredGrants()
+    public async Task DeactivateExpired()
     {
         var now = DateTime.Now;
 
         var expired = dbContext.Subscriptions.Where(x =>
             x.IsActive && x.EndsAt <= now &&
-            (x.Source == EnumSubscriptionSource.Coins || x.Source == EnumSubscriptionSource.Referral));
+            (x.Source != EnumSubscriptionSource.Payment ||
+             !dbContext.SubscriptionOrders
+                 .Where(o => o.Order.UserId == x.UserId && o.Order.Status == EnumOrderStatus.Confirmed)
+                 .OrderByDescending(o => o.Order.UpdatedAt)
+                 .Select(o => o.Order.Provider == EnumPaymentProviders.Iap && o.Order.Amount > 0)
+                 .FirstOrDefault()));
 
         var userIds = await expired.Select(x => x.UserId).ToListAsync();
         if (userIds.Count == 0) return;
